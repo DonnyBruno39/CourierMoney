@@ -87,6 +87,13 @@ public class MainActivity extends Activity {
         statParams.topMargin = dp(8);
         root.addView(stats, statParams);
 
+        Button promotions = button("🎯  Акции");
+        promotions.setTextColor(Color.WHITE);
+        promotions.setBackground(shape(0xff176b55, 0, 12));
+        LinearLayout.LayoutParams promotionsP = full(); promotionsP.bottomMargin = dp(12);
+        root.addView(promotions, promotionsP);
+        promotions.setOnClickListener(v -> startActivity(new android.content.Intent(this, PromotionsActivity.class)));
+
         LinearLayout inputCard = new LinearLayout(this);
         inputCard.setOrientation(LinearLayout.VERTICAL);
         inputCard.setPadding(dp(16), dp(16), dp(16), dp(16));
