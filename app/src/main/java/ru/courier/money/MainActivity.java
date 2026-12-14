@@ -25,6 +25,7 @@ public class MainActivity extends Activity {
     private CheckBox multiCheck;
     private LinearLayout ordersList;
     private TextView totalView, countView, averageView, emptyView;
+    private LinearLayout promoSummary;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -86,6 +87,11 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams statParams = full();
         statParams.topMargin = dp(8);
         root.addView(stats, statParams);
+
+        promoSummary = new LinearLayout(this);
+        promoSummary.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams promoSummaryP=full(); promoSummaryP.bottomMargin=dp(10);
+        root.addView(promoSummary,promoSummaryP);
 
         Button promotions = button("🎯  Акции");
         promotions.setTextColor(Color.WHITE);
@@ -156,6 +162,84 @@ public class MainActivity extends Activity {
         setContentView(scroll);
     }
 
+    private void updatePromotionSummary() {
+        promoSummary.removeAllViews();
+        String raw=getSharedPreferences(PREFS,MODE_PRIVATE).getString("promotions_v1","");
+        JSONArray promos;
+        try { promos=new JSONArray(raw); } catch(Exception e) { return; }
+        Calendar now=Calendar.getInstance();
+        String today=String.format(Locale.US,"%04d-%02d-%02d",now.get(Calendar.YEAR),now.get(Calendar.MONTH)+1,now.get(Calendar.DAY_OF_MONTH));
+        int minute=now.get(Calendar.HOUR_OF_DAY)*60+now.get(Calendar.MINUTE);
+        int totalOrders=0;
+        for(Order o:orders) totalOrders+=o.count;
+        for(int i=0;i<promos.length();i++) {
+            JSONObject p=promos.optJSONObject(i); if(p==null) continue;
+            String type=p.optString("type","period");
+            boolean active;
+            if("daily".equals(type)) {
+                int from=p.optInt("from",480), to=p.optInt("to",780);
+                active=minute>=from && minute<=to;
+            } else {
+                String start=p.optString("start",""), end=p.optString("end","");
+                active=!start.isEmpty() && !end.isEmpty() && today.compareTo(start)>=0 && today.compareTo(end)<=0;
+            }
+            if(!active) continue;
+            String name=p.optString("name","Акция");
+            int done=0, target=p.optInt("target",1);
+            if("daily".equals(type)) {
+                JSONArray orderArray;
+                try { orderArray=new JSONArray(getSharedPreferences(PREFS,MODE_PRIVATE).getString(ORDERS_KEY,"")); }
+                catch(Exception e) { orderArray=new JSONArray(); }
+                for(int j=0;j<orderArray.length();j++) {
+                    JSONObject o=orderArray.optJSONObject(j); if(o==null) continue;
+                    Calendar c=Calendar.getInstance(); c.setTimeInMillis(o.optLong("created"));
+                    String orderDay=String.format(Locale.US,"%04d-%02d-%02d",c.get(Calendar.YEAR),c.get(Calendar.MONTH)+1,c.get(Calendar.DAY_OF_MONTH));
+                    int orderMinute=c.get(Calendar.HOUR_OF_DAY)*60+c.get(Calendar.MINUTE);
+                    if(today.equals(orderDay)&&orderMinute>=p.optInt("from",480)&&orderMinute<=p.optInt("to",780)) done+=o.optInt("count",1);
+                }
+            } else {
+                JSONArray orderArray;
+                try { orderArray=new JSONArray(getSharedPreferences(PREFS,MODE_PRIVATE).getString(ORDERS_KEY,"")); }
+                catch(Exception e) { orderArray=new JSONArray(); }
+                JSONArray workDays=p.optJSONArray("workDays");
+                for(int j=0;j<orderArray.length();j++) {
+                    JSONObject o=orderArray.optJSONObject(j); if(o==null) continue;
+                    Calendar c=Calendar.getInstance(); c.setTimeInMillis(o.optLong("created"));
+                    String day=String.format(Locale.US,"%04d-%02d-%02d",c.get(Calendar.YEAR),c.get(Calendar.MONTH)+1,c.get(Calendar.DAY_OF_MONTH));
+                    boolean work=false;
+                    if(workDays!=null) for(int k=0;k<workDays.length();k++) if(day.equals(workDays.optString(k))) { work=true; break; }
+                    if(work && day.compareTo(p.optString("start",""))>=0 && day.compareTo(p.optString("end",""))<=0) done+=o.optInt("count",1);
+                }
+            }
+            int nextGoal=target; int reward=0;
+            if(!"daily".equals(type)) {
+                JSONArray tiers=p.optJSONArray("tiers");
+                if(tiers!=null && tiers.length()>0) {
+                    nextGoal=0;
+                    for(int t=0;t<tiers.length();t++) {
+                        JSONObject tier=tiers.optJSONObject(t); if(tier==null) continue;
+                        if(done<tier.optInt("orders")) { nextGoal=tier.optInt("orders"); reward=tier.optInt("reward"); break; }
+                    }
+                    if(nextGoal==0) nextGoal=tiers.optJSONObject(tiers.length()-1).optInt("orders");
+                }
+            }
+            int left=Math.max(0,nextGoal-done);
+            LinearLayout card=new LinearLayout(this); card.setOrientation(LinearLayout.VERTICAL);
+            card.setPadding(dp(14),dp(12),dp(14),dp(12));
+            card.setBackground(shape(0xfff0f7f4,0xffcfe4d9,14));
+            card.addView(text(name,16,true,0xff174b3a),full());
+            String label;
+            if("daily".equals(type)) label="Сегодня · осталось "+left+" из "+target+" заказов";
+            else label="До следующей ступени осталось "+left+" заказов"+(reward>0?" · "+money.format(reward)+" ₽":"");
+            card.addView(text(label,14,true,0xff345b4d),full());
+            ProgressBar bar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
+            bar.setMax(Math.max(1,nextGoal)); bar.setProgress(Math.min(done,nextGoal));
+            LinearLayout.LayoutParams bp=full(); bp.topMargin=dp(7); bp.bottomMargin=dp(3); card.addView(bar,bp);
+            if(left==0) card.addView(text("Цель выполнена!",12,true,0xff176b55),full());
+            LinearLayout.LayoutParams cp=full(); cp.bottomMargin=dp(7); promoSummary.addView(card,cp);
+        }
+    }
+
     private TextView statBox(LinearLayout parent, String label, String value) {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -200,6 +284,7 @@ public class MainActivity extends Activity {
         totalView.setText(money.format(total) + " ₽");
         countView.setText(String.valueOf(orderCount));
         averageView.setText(money.format(orderCount == 0 ? 0 : total / orderCount) + " ₽");
+        updatePromotionSummary();
         ordersList.removeAllViews();
         emptyView.setVisibility(orders.isEmpty() ? android.view.View.VISIBLE : android.view.View.GONE);
         ArrayList<Order> reversed = new ArrayList<>(orders);
