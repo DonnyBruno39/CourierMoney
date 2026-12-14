@@ -118,9 +118,15 @@ public class PromotionsActivity extends Activity {
     private void showPeriodDialog() {
         LinearLayout box = dialogBox();
         EditText name = field("Название акции", false);
-        EditText target = field("Сколько заказов нужно выполнить", true);
-        box.addView(label("Название"), full()); box.addView(name, full());
-        addGap(box, 8); box.addView(label("Цель за весь период"), full()); box.addView(target, full());
+        box.addView(label("Название акции"), full()); box.addView(name, full());
+        addGap(box, 10); box.addView(label("Ступени и награды"), full());
+        LinearLayout tiersBox = new LinearLayout(this); tiersBox.setOrientation(LinearLayout.VERTICAL);
+        box.addView(tiersBox, full());
+        ArrayList<EditText[]> tierFields = new ArrayList<>();
+        addTierInput(tiersBox, tierFields);
+        Button addTier = button("＋ Добавить ступень");
+        tiersBox.addView(addTier, full());
+        addTier.setOnClickListener(v -> addTierInput(tiersBox, tierFields));
 
         Calendar today = Calendar.getInstance();
         final Calendar start = (Calendar) today.clone();
@@ -144,15 +150,32 @@ public class PromotionsActivity extends Activity {
             .setNegativeButton("Отмена", null)
             .setPositiveButton("Далее", (d,w) -> {
                 String n=name.getText().toString().trim();
-                int goal=parseInt(target.getText().toString());
-                if(n.isEmpty() || goal<1 || !startChosen[0] || !endChosen[0] || end.before(start)) {
-                    Toast.makeText(this,"Заполни название, цель и корректные даты",Toast.LENGTH_LONG).show(); return;
+                ArrayList<Tier> tiers=new ArrayList<>(); int previous=0;
+                for(EditText[] row:tierFields) {
+                    int goal=parseInt(row[0].getText().toString());
+                    int reward=parseInt(row[1].getText().toString());
+                    if(goal<=previous || reward<0) {
+                        Toast.makeText(this,"Заказы в ступенях должны возрастать, проверь суммы наград",Toast.LENGTH_LONG).show(); return;
+                    }
+                    Tier t=new Tier(); t.orders=goal; t.reward=reward; tiers.add(t); previous=goal;
                 }
-                chooseWorkDates(n,goal,start,end);
+                if(n.isEmpty() || tiers.isEmpty() || !startChosen[0] || !endChosen[0] || end.before(start)) {
+                    Toast.makeText(this,"Заполни название, ступени и корректные даты",Toast.LENGTH_LONG).show(); return;
+                }
+                chooseWorkDates(n,tiers,start,end);
             }).show();
     }
 
-    private void chooseWorkDates(String name, int goal, Calendar start, Calendar end) {
+    private void addTierInput(LinearLayout parent, ArrayList<EditText[]> fields) {
+        LinearLayout row=new LinearLayout(this); row.setOrientation(LinearLayout.HORIZONTAL);
+        EditText ordersField=field("Заказов",true), rewardField=field("Награда ₽",true);
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1); lp.rightMargin=dp(6);
+        row.addView(ordersField,lp); row.addView(rewardField,new LinearLayout.LayoutParams(0,-2,1));
+        fields.add(new EditText[]{ordersField,rewardField});
+        parent.addView(row,parent.getChildCount()-1,full());
+    }
+
+    private void chooseWorkDates(String name, ArrayList<Tier> tiers, Calendar start, Calendar end) {
         ArrayList<String> keys = new ArrayList<>();
         Calendar c=(Calendar)start.clone();
         c.set(Calendar.HOUR_OF_DAY,0); c.set(Calendar.MINUTE,0); c.set(Calendar.SECOND,0); c.set(Calendar.MILLISECOND,0);
@@ -173,7 +196,8 @@ public class PromotionsActivity extends Activity {
                 Set<String> selected=new HashSet<>();
                 for(int i=0;i<keys.size();i++) if(checked[i]) selected.add(keys.get(i));
                 if(selected.isEmpty()) { Toast.makeText(this,"Выбери хотя бы один рабочий день",Toast.LENGTH_LONG).show(); return; }
-                Promotion p=new Promotion(); p.id=System.currentTimeMillis(); p.type="period"; p.name=name; p.target=goal;
+                Promotion p=new Promotion(); p.id=System.currentTimeMillis(); p.type="period"; p.name=name;
+                p.tiers.addAll(tiers); p.target=tiers.get(tiers.size()-1).orders;
                 p.start=dayKey(start); p.end=dayKey(end); p.workDays=selected;
                 promotions.add(p); savePromotions(); refresh();
                 Toast.makeText(this,"Акция добавлена",Toast.LENGTH_SHORT).show();
@@ -239,42 +263,56 @@ public class PromotionsActivity extends Activity {
         LinearLayout card=new LinearLayout(this); card.setOrientation(LinearLayout.VERTICAL);
         card.setPadding(dp(15),dp(13),dp(15),dp(13)); card.setBackground(shape(Color.WHITE,0xffe2e7ed,14));
         card.addView(text(p.name,18,true,0xff1d2c3b),full());
-        String details;
         if("daily".equals(p.type)) {
-            int done=countDaily(p,Calendar.getInstance());
-            int left=Math.max(0,p.target-done);
-            details="Ежедневно · "+clock(p.from)+"–"+clock(p.to)+"\nЦель: "+p.target+" заказов за день\nСегодня: "+done+" / "+p.target+" · осталось "+left;
-            if(done>=p.target) details+="\nЦель на сегодня выполнена!";
+            int done=countDaily(p,Calendar.getInstance()), left=Math.max(0,p.target-done);
+            card.addView(text("Ежедневно · "+clock(p.from)+"–"+clock(p.to),13,true,0xff176b55),full());
+            card.addView(text("Сегодня: "+done+" / "+p.target+" заказов · осталось "+left,15,true,0xff40556b),full());
+            addProgress(card,done,p.target);
+            if(done>=p.target) card.addView(text("Цель на сегодня выполнена!",13,true,0xff176b55),full());
         } else {
-            int done=countPeriod(p);
-            int remaining=Math.max(0,p.target-done);
+            int done=countPeriod(p), maxGoal=p.tiers.isEmpty()?p.target:p.tiers.get(p.tiers.size()-1).orders;
+            int nextIndex=-1;
+            for(int i=0;i<p.tiers.size();i++) if(done<p.tiers.get(i).orders){nextIndex=i;break;}
+            int nextGoal=nextIndex<0?maxGoal:p.tiers.get(nextIndex).orders;
+            int remaining=Math.max(0,nextGoal-done);
+            card.addView(text("Период: "+formatKey(p.start)+" – "+formatKey(p.end),13,false,0xff68798b),full());
+            card.addView(text("Выполнено заказов: "+done,15,true,0xff40556b),full());
+            if(nextIndex>=0) {
+                Tier next=p.tiers.get(nextIndex);
+                card.addView(text("До следующей ступени: "+remaining+" заказов · награда "+number.format(next.reward)+" ₽",15,true,0xffb65b16),full());
+            } else card.addView(text("Все ступени пройдены!",15,true,0xff176b55),full());
+            addProgress(card,done,maxGoal);
+            for(int i=0;i<p.tiers.size();i++) {
+                Tier t=p.tiers.get(i); boolean reached=done>=t.orders;
+                LinearLayout tier=new LinearLayout(this); tier.setOrientation(LinearLayout.VERTICAL);
+                tier.setPadding(dp(11),dp(9),dp(11),dp(9));
+                tier.setBackground(shape(reached?0xffedf8f1:0xfff5f7fa,reached?0xff8ac5a0:0xffe1e6ec,11));
+                LinearLayout.LayoutParams tp=full(); tp.topMargin=dp(6); card.addView(tier,tp);
+                tier.addView(text("Ступень "+(i+1)+(reached?"  ✓":"") ,13,true,reached?0xff176b55:0xff506174),full());
+                tier.addView(text(t.orders+" заказов  ·  "+number.format(t.reward)+" ₽",16,true,0xff26394c),full());
+                if(!reached) tier.addView(text("Осталось: "+(t.orders-done)+" заказов",12,false,0xff788596),full());
+            }
             int workRemaining=remainingWorkDays(p);
-            int workTotal=p.workDays.size();
-            int elapsed=elapsedWorkDays(p);
-            int expected=workTotal==0?0:(int)Math.ceil((double)p.target*elapsed/workTotal);
-            int perDay=workRemaining==0?0:(int)Math.ceil((double)remaining/workRemaining);
-            details="Период: "+formatKey(p.start)+" – "+formatKey(p.end)
-                +"\nВыполнено: "+done+" / "+p.target+" · осталось "+remaining
-                +"\nРабочих дней осталось: "+workRemaining
-                +"\nНужно делать в день: "+(remaining==0?0:perDay);
-            if(remaining==0) details+="\nЦель выполнена!";
-            else if(workRemaining==0) details+="\nНет оставшихся рабочих дней — измени календарь.";
-            else if(done>=expected) details+="\nИдёшь с опережением плана.";
-            else details+="\nОтстаёшь от планового темпа.";
+            int perDay=workRemaining==0?0:(int)Math.ceil((double)Math.max(0,maxGoal-done)/workRemaining);
+            card.addView(text("Рабочих дней осталось: "+workRemaining+" · темп для финальной цели: "+perDay+" в день",12,false,0xff68798b),full());
         }
-        TextView info=text(details,14,false,0xff68798b); info.setPadding(0,dp(7),0,dp(5)); card.addView(info,full());
         if("period".equals(p.type)) {
             Button calendar=button("Изменить рабочие дни");
-            calendar.setOnClickListener(v->editWorkDays(p));
-            card.addView(calendar,full());
+            calendar.setOnClickListener(v->editWorkDays(p)); card.addView(calendar,full());
         }
-        Button remove=button("Удалить акцию");
-        remove.setTextColor(0xffa43e3e);
+        Button remove=button("Удалить акцию"); remove.setTextColor(0xffa43e3e);
         remove.setOnClickListener(v->new AlertDialog.Builder(this).setTitle("Удалить акцию?")
             .setMessage(p.name).setNegativeButton("Отмена",null)
             .setPositiveButton("Удалить",(d,w)->{promotions.remove(p);savePromotions();refresh();}).show());
         LinearLayout.LayoutParams rp=full(); rp.topMargin=dp(5); card.addView(remove,rp);
         LinearLayout.LayoutParams cp=full(); cp.bottomMargin=dp(9); list.addView(card,cp);
+    }
+
+    private void addProgress(LinearLayout parent,int done,int target) {
+        android.widget.ProgressBar bar=new android.widget.ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
+        bar.setMax(Math.max(1,target)); bar.setProgress(Math.min(done,target));
+        LinearLayout.LayoutParams bp=full(); bp.topMargin=dp(8); bp.bottomMargin=dp(8);
+        parent.addView(bar,bp);
     }
 
     private void editWorkDays(Promotion p) {
@@ -332,6 +370,11 @@ public class PromotionsActivity extends Activity {
                 p.id=j.optLong("id");p.type=j.optString("type","period");p.name=j.optString("name","Акция");p.target=j.optInt("target",1);
                 p.start=j.optString("start","");p.end=j.optString("end","");p.from=j.optInt("from",480);p.to=j.optInt("to",780);
                 JSONArray days=j.optJSONArray("workDays");if(days!=null)for(int k=0;k<days.length();k++)p.workDays.add(days.optString(k));
+                JSONArray tierArray=j.optJSONArray("tiers");
+                if(tierArray!=null) for(int k=0;k<tierArray.length();k++) {
+                    JSONObject tj=tierArray.getJSONObject(k); Tier t=new Tier(); t.orders=tj.optInt("orders"); t.reward=tj.optInt("reward"); p.tiers.add(t);
+                }
+                if(p.tiers.isEmpty() && "period".equals(p.type)) { Tier t=new Tier(); t.orders=p.target; t.reward=0; p.tiers.add(t); }
                 promotions.add(p);
             }
         } catch(Exception ignored) {}
@@ -341,7 +384,8 @@ public class PromotionsActivity extends Activity {
         for(Promotion p:promotions)try{
             JSONObject j=new JSONObject();j.put("id",p.id);j.put("type",p.type);j.put("name",p.name);j.put("target",p.target);
             j.put("start",p.start);j.put("end",p.end);j.put("from",p.from);j.put("to",p.to);
-            JSONArray days=new JSONArray();for(String day:p.workDays)days.put(day);j.put("workDays",days);a.put(j);
+            JSONArray days=new JSONArray();for(String day:p.workDays)days.put(day);j.put("workDays",days);
+            JSONArray tierArray=new JSONArray();for(Tier t:p.tiers){JSONObject tj=new JSONObject();tj.put("orders",t.orders);tj.put("reward",t.reward);tierArray.put(tj);}j.put("tiers",tierArray);a.put(j);
         }catch(Exception ignored){}
         getSharedPreferences(PREFS,MODE_PRIVATE).edit().putString(PROMOTIONS_KEY,a.toString()).apply();
     }
@@ -358,8 +402,10 @@ public class PromotionsActivity extends Activity {
     private String clock(int minutes){return String.format(Locale.getDefault(),"%02d:%02d",minutes/60,minutes%60);}
 
     private static class OrderRecord { int count; long created; OrderRecord(int count,long created){this.count=count;this.created=created;} }
+    private static class Tier { int orders,reward; }
     private static class Promotion {
         long id; String type,name,start="",end=""; int target,from=480,to=780;
+        ArrayList<Tier> tiers=new ArrayList<>();
         Set<String> workDays=new HashSet<>();
     }
 }
