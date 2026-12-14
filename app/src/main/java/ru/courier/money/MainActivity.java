@@ -34,6 +34,11 @@ public class MainActivity extends Activity {
         refresh();
     }
 
+    @Override protected void onResume() {
+        super.onResume();
+        if (promoSummary != null) updatePromotionSummary();
+    }
+
     private int dp(float v) { return Math.round(v * getResources().getDisplayMetrics().density); }
     private GradientDrawable shape(int color, int stroke, int radius) {
         GradientDrawable d = new GradientDrawable();
