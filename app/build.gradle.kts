@@ -10,8 +10,8 @@ android {
         applicationId = "ru.courier.money"
         minSdk = 23
         targetSdk = 36
-        versionCode = 22
-        versionName = "2.14.0"
+        versionCode = 23
+        versionName = "2.15.0"
 
         val orsApiKey = System.getenv("ORS_API_KEY") ?: ""
         val escaped = orsApiKey.replace("\\", "\\\\").replace("\"", "\\\"")
